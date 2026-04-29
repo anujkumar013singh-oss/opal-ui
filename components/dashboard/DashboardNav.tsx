@@ -18,27 +18,6 @@ function getInitials(name: string) {
   return name.trim().split(/\s+/).map(w => w[0].toUpperCase()).slice(0, 2).join('');
 }
 
-// Helper: read name from all storage layers
-function readSavedName(): string {
-  if (typeof window === 'undefined') return '';
-  
-  // Try localStorage first (Layer 1)
-  const local = localStorage.getItem('opal_display_name');
-  if (local?.trim()) return local.trim();
-  
-  // Try cookie (Layer 2)
-  const cookie = document.cookie
-    .split('; ')
-    .find(r => r.startsWith('opal_display_name='))
-    ?.split('=')[1];
-  if (cookie) {
-    const decoded = decodeURIComponent(cookie).trim();
-    if (decoded) return decoded;
-  }
-  
-  return '';
-}
-
 export default function DashboardNav() {
   const pathname = usePathname();
   const { data: session } = useSession();
@@ -49,16 +28,8 @@ export default function DashboardNav() {
     setMounted(true);
   }, []);
 
-  // Load name from storage first, then session as fallback
   useEffect(() => {
-    // Priority: localStorage/cookie > session
-    const savedName = readSavedName();
-    
-    if (savedName) {
-      setAvatarName(savedName);
-    } else if (session?.user?.name) {
-      setAvatarName(session.user.name);
-    }
+    if (session?.user?.name) setAvatarName(session.user.name);
   }, [session]);
 
   useEffect(() => {
@@ -70,9 +41,6 @@ export default function DashboardNav() {
   // Don't render nav links during SSR to avoid Dark Reader hydration mismatch
   // The nav shell renders immediately; link styles resolve after mount
   const displayName = mounted ? (avatarName || '') : '';
-  
-  // Get initials for avatar, showing '?' if no name
-  const avatarInitials = mounted ? getInitials(avatarName) : '';
 
   return (
     <nav
@@ -211,7 +179,7 @@ export default function DashboardNav() {
               (e.currentTarget as HTMLDivElement).style.boxShadow = 'none';
             }}
           >
-            {avatarInitials}
+            {mounted ? getInitials(avatarName) : ''}
           </div>
         </div>
       </div>

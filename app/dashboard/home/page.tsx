@@ -8,72 +8,10 @@ import { MarketingDashboard } from "@/components/ui/dashboard-1";
 import { useSession } from "next-auth/react";
 import { useSearchParams } from "next/navigation";
 import { UsernameSetupModal } from "@/components/dashboard/UsernameSetupModal";
-import UsernamePopup from "@/components/UsernamePopup";
 
 // Register GSAP plugins
 if (typeof window !== "undefined") {
   gsap.registerPlugin(ScrollTrigger);
-}
-
-// ─── Helpers ───────────────────────────────────────────────────────────────────
-
-// Helper: get initials from any name
-function getInitials(name: string): string {
-  return name
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
-    .map(w => w[0].toUpperCase())
-    .slice(0, 2)
-    .join("") || "?";
-}
-
-// Helper: read name from all storage layers
-function readSavedName(): string {
-  if (typeof window === "undefined") return "";
-  
-  // Try localStorage first (Layer 1)
-  const local = localStorage.getItem("opal_display_name");
-  if (local?.trim()) return local.trim();
-  
-  // Try cookie (Layer 2)
-  const cookie = document.cookie
-    .split("; ")
-    .find(r => r.startsWith("opal_display_name="))
-    ?.split("=")[1];
-  if (cookie) {
-    const decoded = decodeURIComponent(cookie).trim();
-    if (decoded) return decoded;
-  }
-  
-  return "";
-}
-
-// Helper: check if this is a new signup that needs username
-function needsUsername(): boolean {
-  if (typeof window === "undefined") return false;
-  return localStorage.getItem("opal_needs_username") === "true";
-}
-
-// Helper: save name to all storage layers
-function saveDisplayName(name: string) {
-  if (typeof window === "undefined") return;
-  
-  // Layer 1: localStorage
-  localStorage.setItem("opal_display_name", name);
-  
-  // Layer 2: Cookie (expires in 365 days)
-  document.cookie = `opal_display_name=${encodeURIComponent(name)}; path=/; max-age=${365 * 24 * 60 * 60}; SameSite=Lax`;
-  
-  // Layer 3: Database (fire and forget — don't await, don't block UI)
-  fetch("/api/user/display-name", {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ displayName: name }),
-  }).catch(() => {}); // silent fail — localStorage and cookie are the fallback
-  
-  // Dispatch event for other components
-  window.dispatchEvent(new CustomEvent('opal:nameUpdated', { detail: { name } }));
 }
 
 // ─── Data ─────────────────────────────────────────────────────────────────────
@@ -168,73 +106,45 @@ export function HomeDashboardContent() {
   const { data: session } = useSession();
   const searchParams = useSearchParams();
   const [showModal, setShowModal] = useState(false);
-  const [showPopup, setShowPopup] = useState(false);
   const [displayName, setDisplayName] = useState('');
-  const [initials, setInitials] = useState('?');
   const [mounted, setMounted] = useState(false);
 
   // Guard: don't render anything on server — prevents ALL Dark Reader hydration mismatches
   useEffect(() => { setMounted(true); }, []);
 
-  // Initialize displayName from storage/session once loaded
+  // Initialize displayName from session once loaded
   useEffect(() => {
-    if (!mounted) return;
-    
-    // Priority: localStorage/cookie > session
-    const savedName = readSavedName();
-    
-    if (savedName) {
-      // User already has a name — just load it, no popup
-      setDisplayName(savedName);
-      setInitials(getInitials(savedName));
-    } else if (session?.user?.name) {
-      // Fallback to session name if no localStorage
-      setDisplayName(session.user.name);
-      setInitials(getInitials(session.user.name));
-      // Also save to localStorage for next time
-      saveDisplayName(session.user.name);
-    }
-  }, [session, mounted]);
+    if (session?.user?.name) setDisplayName(session.user.name);
+  }, [session]);
 
-  // Check if we should show the popup (only for new signups)
+  // Show modal on first visit (new device/browser = no localStorage flag)
+  // Also show when coming from signup with ?new_user=1
   useEffect(() => {
-    if (!mounted) return;
-    
-    // Also handle ?new_user=1 URL param for backward compatibility
     const isNewUser = searchParams.get('new_user') === '1';
-    
+    const hasSetName = localStorage.getItem('opal_name_set');
+
     if (isNewUser) {
-      // Set the flag and clean URL
-      localStorage.setItem('opal_needs_username', 'true');
-      window.history.replaceState({}, '', '/dashboard/home');
+      // Clean URL immediately — refresh won't re-trigger
+      window.history.replaceState({}, '', '/dashboard');
     }
-    
-    // Show popup only if the flag is set (new signup flow)
-    if (needsUsername()) {
-      const t = setTimeout(() => setShowPopup(true), 500);
+
+    if (!hasSetName || isNewUser) {
+      const t = setTimeout(() => setShowModal(true), 800);
       return () => clearTimeout(t);
     }
-  }, [searchParams, mounted]);
+  }, [searchParams]);
 
   const handleNameSet = (newName: string) => {
-    // Save to all storage layers
-    saveDisplayName(newName);
+    localStorage.setItem('opal_name_set', 'true');
     setDisplayName(newName);
-    setInitials(getInitials(newName));
     setShowModal(false);
-    setShowPopup(false);
-  };
-
-  const handlePopupComplete = (newName: string) => {
-    handleNameSet(newName);
+    // Notify all avatar components across the dashboard
+    window.dispatchEvent(new CustomEvent('opal:nameUpdated', { detail: { name: newName } }));
   };
 
   const handleSkip = () => {
-    // Clear the flag even when skipped
-    localStorage.removeItem('opal_needs_username');
-    localStorage.removeItem('opal_is_new_signup');
+    localStorage.setItem('opal_name_set', 'true'); // mark as seen even if skipped
     setShowModal(false);
-    setShowPopup(false);
   };
 
   // Timer
@@ -542,7 +452,7 @@ export function HomeDashboardContent() {
                   boxShadow: "0 0 0 4px rgba(14,165,233,0.15), 0 0 40px rgba(14,165,233,0.25)",
                   transition: "all 0.3s ease",
                 }}>
-                  {initials}
+                  {displayName ? displayName.trim().split(/\s+/).map((w: string) => w[0].toUpperCase()).slice(0, 2).join('') : '?'}
                 </div>
                 {/* Online indicator */}
                 <div style={{
@@ -799,15 +709,7 @@ export function HomeDashboardContent() {
           </div>
         </div>
       </div>
-      {/* New Username Popup for signup flow */}
-      {showPopup && (
-        <UsernamePopup 
-          onComplete={handlePopupComplete}
-          onSkip={handleSkip}
-        />
-      )}
-      
-      {/* Legacy Username Setup Modal */}
+      {/* Username Setup Modal */}
       <UsernameSetupModal
         isOpen={showModal}
         onSuccess={handleNameSet}

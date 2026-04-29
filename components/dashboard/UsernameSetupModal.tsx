@@ -46,46 +46,29 @@ export function UsernameSetupModal({ isOpen, onSuccess, onSkip }: UsernameSetupM
     e.preventDefault();
     const trimmed = inputValue.trim();
     if (!trimmed) return;
-    if (trimmed.length < 2) {
-      setError('Name must be at least 2 characters.');
-      return;
-    }
-    if (trimmed.length > 40) {
-      setError('Name must be under 40 characters.');
-      return;
-    }
 
     setLoading(true);
     setError('');
 
-    // Layer 1 & 2: Save to localStorage and cookie FIRST (non-blocking)
-    localStorage.setItem('opal_display_name', trimmed);
-    document.cookie = `opal_display_name=${encodeURIComponent(trimmed)}; path=/; max-age=${365 * 24 * 60 * 60}; SameSite=Lax`;
-    
-    // Clear signup flags
-    localStorage.removeItem('opal_needs_username');
-    localStorage.removeItem('opal_is_new_signup');
-
-    // Notify other components immediately (don't wait for DB)
-    window.dispatchEvent(new CustomEvent('opal:nameUpdated', { detail: { name: trimmed } }));
-
     try {
-      // Layer 3: Save to database (fire and forget, but we await for error handling)
-      const res = await fetch('/api/user/display-name', {
+      const res = await fetch('/api/user/update-name', {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
+          'x-user-id': session?.user?.id || '',
+          'x-user-email': session?.user?.email || '',
         },
         body: JSON.stringify({ displayName: trimmed }),
       });
       const data = await res.json();
-      
-      // Success regardless of DB result — localStorage is the source of truth
-      onSuccess(trimmed);
+
+      if (data.success) {
+        onSuccess(data.name);
+      } else {
+        setError(data.message || 'Failed to update name');
+      }
     } catch (err) {
-      // Even if DB fails, we succeed because localStorage has the name
-      console.log('[UsernameSetupModal] DB save failed, but localStorage is set:', err);
-      onSuccess(trimmed);
+      setError('An error occurred. Please try again.');
     } finally {
       setLoading(false);
     }
